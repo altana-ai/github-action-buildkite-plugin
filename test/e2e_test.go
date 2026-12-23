@@ -197,13 +197,22 @@ func TestFailedPreSkipsMainButNotPost(t *testing.T) {
 }
 
 func TestCancelRunsPostWithinTimeout(t *testing.T) {
-	for name, main := range map[string]string{
-		"cooperative": "console.log('ready');setInterval(()=>{},1000)",
-		"stubborn":    "process.on('SIGINT',()=>{});process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)",
+	const (
+		cooperative = "console.log('ready');setInterval(()=>{},1000)"
+		stubborn    = "process.on('SIGINT',()=>{});process.on('SIGTERM',()=>{});" + cooperative
+	)
+	for name, tt := range map[string]struct {
+		main, timeout string
+		limit         time.Duration
+	}{
+		"cooperative":           {cooperative, "5s", 5 * time.Second},
+		"stubborn":              {stubborn, "5s", 5 * time.Second},
+		"stubborn long timeout": {stubborn, "2m55s", 13 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, map[string]string{"action.yml": phases, "pre.js": "", "main.js": main, "post.js": "console.log('cleaned up')"})
-			f.env = []string{"BUILDKITE_CANCEL_SIGNAL_TIMEOUT=5s"}
+			t.Parallel()
+			f := newFixture(t, map[string]string{"action.yml": phases, "pre.js": "", "main.js": tt.main, "post.js": "console.log('cleaned up')"})
+			f.env = []string{"BUILDKITE_CANCEL_SIGNAL_TIMEOUT=" + tt.timeout}
 			cmd := f.command(map[string]any{})
 			log := &watcher{ready: make(chan struct{})}
 			cmd.Stdout, cmd.Stderr = log, log
@@ -218,7 +227,7 @@ func TestCancelRunsPostWithinTimeout(t *testing.T) {
 			start := time.Now()
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 			_ = cmd.Wait()
-			if elapsed := time.Since(start); elapsed > 5*time.Second {
+			if elapsed := time.Since(start); elapsed > tt.limit {
 				t.Errorf("took %s", elapsed)
 			}
 			if code := cmd.ProcessState.ExitCode(); code != 143 {

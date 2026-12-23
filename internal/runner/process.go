@@ -50,7 +50,13 @@ func (r *Runner) execute(ctx context.Context, script string, env []string) error
 	return err
 }
 
-// wait escalates like GitHub's runner, but within Buildkite's shorter cancel timeout.
+// These are the waits GitHub's runner uses after each signal.
+const (
+	maxInterruptWait = 7500 * time.Millisecond
+	maxTerminateWait = 2500 * time.Millisecond
+)
+
+// wait escalates like GitHub's runner, but faster when Buildkite's cancel timeout is short.
 func (r *Runner) wait(ctx context.Context, pid int, finished <-chan error) error {
 	select {
 	case err := <-finished:
@@ -61,7 +67,7 @@ func (r *Runner) wait(ctx context.Context, pid int, finished <-chan error) error
 		for _, step := range []struct {
 			signal syscall.Signal
 			wait   time.Duration
-		}{{syscall.SIGINT, r.CancelTimeout * 3 / 10}, {syscall.SIGTERM, r.CancelTimeout / 10}} {
+		}{{syscall.SIGINT, min(maxInterruptWait, r.CancelTimeout*3/10)}, {syscall.SIGTERM, min(maxTerminateWait, r.CancelTimeout/10)}} {
 			_ = syscall.Kill(-pid, step.signal)
 			select {
 			case err := <-finished:
