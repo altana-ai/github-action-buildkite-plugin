@@ -1,0 +1,51 @@
+name: GitHub Action
+description: Run a JavaScript GitHub Action as a Buildkite step
+author: https://github.com/altana-ai
+requirements:
+  - curl
+  - git
+  - node
+  - buildkite-agent
+configuration:
+  properties:
+    uses:
+      type: string
+      description: The action, as owner/repo@<full commit SHA> or owner/repo/path@<full commit SHA>
+    with:
+      type: object
+      description: Inputs for the action. A value that is exactly $NAME is read from that environment variable and redacted.
+    env:
+      type: object
+      description: Extra environment variables for the action, with the same $NAME support as `with`
+    token-env:
+      type: string
+      description: Environment variable holding the token used for github.token
+      default: GITHUB_TOKEN
+    repository:
+      type: string
+      description: GitHub repository to act on, as owner/repo (defaults to the pipeline's repository)
+    event-name:
+      type: string
+      description: GitHub event name (defaults to one derived from how the build started)
+    event-path:
+      type: string
+      description: File holding a real webhook payload, to use instead of the minimal one built from the job
+    actor:
+      type: string
+      description: GitHub login to report as the actor
+    node:
+      type: string
+      description: Path to a Node 24 executable
+      default: node
+    annotations:
+      type: string
+      enum: [none, errors, all]
+      description: Which of the action's messages become build annotations
+      default: errors
+    debug:
+      type: boolean
+      description: Show the action's debug messages
+      default: false
+  required:
+    - uses
+  additionalProperties: false

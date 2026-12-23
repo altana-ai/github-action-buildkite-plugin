@@ -1,0 +1,54 @@
+#!/bin/bash
+# Runs the GitHub Action named in the plugin's `uses` option. Buildkite calls this
+# in place of the step's command. The binary comes from this version's GitHub
+# release and must match checksums.txt, so pinning the plugin pins the binary too.
+set -euo pipefail
+
+plugin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+fail() {
+  echo "github-action plugin: $*" >&2
+  exit 1
+}
+
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+download() {
+  local asset="$1" expected="$2" destination="$3" partial
+  local releases="${GITHUB_ACTION_PLUGIN_RELEASES:-https://github.com/altana-ai/github-action-buildkite-plugin/releases/download}"
+  mkdir -p "$plugin_dir/bin"
+  # Agents on one host can share this directory, so the finished file is moved into place.
+  partial="$(mktemp "$plugin_dir/bin/.download.XXXXXX")"
+  # shellcheck disable=SC2064 # The path must be expanded now, while the local is in scope.
+  trap "rm -f '$partial'" EXIT
+  curl --fail --silent --show-error --location --connect-timeout 10 --max-time 60 \
+    --retry 5 --retry-all-errors --retry-max-time 120 \
+    --output "$partial" "$releases/v$version/$asset" || fail "could not download $asset for v$version"
+  [[ "$(sha256 "$partial")" == "$expected" ]] || fail "$asset does not match checksums.txt"
+  chmod 755 "$partial"
+  mv -f "$partial" "$destination"
+}
+
+# A local development build takes precedence over the release.
+binary="$plugin_dir/bin/github-action"
+if [[ ! -x "$binary" ]]; then
+  version="$(<"$plugin_dir/VERSION")"
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) fail "unsupported architecture $(uname -m)" ;;
+  esac
+  asset="github-action_$(uname -s | tr '[:upper:]' '[:lower:]')_$arch"
+  expected="$(awk -v asset="$asset" '$2 == asset { print $1 }' "$plugin_dir/checksums.txt")"
+  [[ -n "$expected" ]] || fail "there is no release binary for $asset"
+  binary="$plugin_dir/bin/$asset-$version"
+  if [[ ! -x "$binary" || "$(sha256 "$binary")" != "$expected" ]]; then
+    echo "--- Downloading the github-action plugin v$version"
+    download "$asset" "$expected" "$binary"
+  fi
+fi
+
+# exec makes the binary receive the agent's cancel signal directly.
+exec "$binary"
